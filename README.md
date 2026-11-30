@@ -67,6 +67,9 @@ docker compose up -d
 | `JPA_DDL_AUTO` | Hibernate DDL 모드 | 기본값 `update` |
 | `AI_GENERATOR` | 일정 생성기 구현체 | `ai` (기본값) 또는 `stub` |
 | `AI_SERVER_BASE_URL` | AI 서버 기본 URL | 운영 AI 서버 주소 지정 |
+| `AI_SERVER_AUTH_MODE` | AI 서버 인증 방식 | `prod` 기본값 `google-id-token` (`none` / `google-id-token`) |
+| `AI_SERVER_ID_TOKEN_AUDIENCE` | ID 토큰 audience 재정의 | 선택, 미지정 시 `AI_SERVER_BASE_URL` origin 사용 |
+| `AI_SERVER_READ_TIMEOUT` | AI 서버 응답 대기 시간 | 기본값 `180s` (AI 서버 상한 170초 이상 권장) |
 
 ### 2. Supabase PostgreSQL 연결 권장 사항
 
@@ -97,7 +100,7 @@ docker compose up -d
 - **Workload Identity Federation & IAM**:
   - `jungminmobile/travelMakerBE`의 `release` 브랜치를 허용하는 Workload Identity Pool/Provider 생성 및 배포용 서비스 계정에 연결 (`attribute.repository == 'jungminmobile/travelMakerBE'` 및 `refs/heads/release` 조건 권장)
   - 배포용 서비스 계정 권한: `roles/run.admin`, `roles/artifactregistry.writer`, `roles/iam.serviceAccountUser`
-  - Cloud Run 런타임 서비스 계정 권한: `roles/secretmanager.secretAccessor`, `roles/firebaseauth.viewer`
+  - Cloud Run 런타임 서비스 계정 권한: `roles/secretmanager.secretAccessor`, `roles/firebaseauth.viewer`, 비공개 AI Cloud Run(`travel-maker-ai`) 호출용 `roles/run.invoker`
 - **Firebase Auth**: Firebase Console → Authentication → Settings → Authorized domains에 운영 프론트엔드 도메인 등록
 
 #### GitHub Repository `Secrets and variables → Actions` 설정
@@ -112,7 +115,7 @@ Repository **Settings → Secrets and variables → Actions**에 아래 값을 �
 | Secret | `DB_USERNAME` | Supabase Pooler 사용자명 |
 | Variable | `FRONTEND_ORIGIN` | 운영 프론트엔드 Origin (다중 지정 가능) |
 | Variable (선택) | `GCP_PROJECT_ID`, `GCP_REGION`, `CLOUD_RUN_SERVICE`, `GAR_REPOSITORY` | 기본값(`gen-lang-client-0144634141`, `asia-northeast3`, `travel-maker-backend`, `travel-maker`) 재정의 시 |
-| Variable (선택) | `FIREBASE_PROJECT_ID`, `DB_PASSWORD_SECRET`, `JPA_DDL_AUTO`, `AI_GENERATOR`, `AI_SERVER_BASE_URL` | 기본값 재정의 시 |
+| Variable (선택) | `FIREBASE_PROJECT_ID`, `DB_PASSWORD_SECRET`, `JPA_DDL_AUTO`, `AI_GENERATOR`, `AI_SERVER_BASE_URL`, `AI_SERVER_AUTH_MODE`, `AI_SERVER_READ_TIMEOUT` | 기본값 재정의 시 |
 
 ## 프로젝트 문서
 

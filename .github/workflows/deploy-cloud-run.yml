@@ -91,6 +91,8 @@ jobs:
             JPA_DDL_AUTO=${{ vars.JPA_DDL_AUTO || 'update' }}
             AI_GENERATOR=${{ vars.AI_GENERATOR || 'ai' }}
             AI_SERVER_BASE_URL=${{ vars.AI_SERVER_BASE_URL || 'http://localhost:8000' }}
+            AI_SERVER_AUTH_MODE=${{ vars.AI_SERVER_AUTH_MODE || 'google-id-token' }}
+            AI_SERVER_READ_TIMEOUT=${{ vars.AI_SERVER_READ_TIMEOUT || '180s' }}
           secrets: |
             DB_PASSWORD=${{ vars.DB_PASSWORD_SECRET || 'travel-maker-db-password' }}:latest
 
