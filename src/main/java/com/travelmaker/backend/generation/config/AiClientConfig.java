@@ -1,5 +1,7 @@
 package com.travelmaker.backend.generation.config;
 
+import com.travelmaker.backend.generation.client.AiAuthTokenProvider;
+import com.travelmaker.backend.generation.client.GoogleIdTokenProvider;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -15,8 +17,19 @@ import java.net.http.HttpClient;
 @EnableConfigurationProperties(AiServerProperties.class)
 public class AiClientConfig {
 
+    @Bean
+    public AiAuthTokenProvider aiAuthTokenProvider(AiServerProperties properties) {
+        if (properties.getAuthMode() == AiServerProperties.AuthMode.GOOGLE_ID_TOKEN) {
+            String audience = (properties.getIdTokenAudience() != null && !properties.getIdTokenAudience().isBlank())
+                    ? properties.getIdTokenAudience()
+                    : properties.getBaseUrl();
+            return new GoogleIdTokenProvider(audience);
+        }
+        return AiAuthTokenProvider.noop();
+    }
+
     @Bean(name = "aiRestClient")
-    public RestClient aiRestClient(AiServerProperties properties) {
+    public RestClient aiRestClient(AiServerProperties properties, AiAuthTokenProvider authTokenProvider) {
         HttpClient httpClient = HttpClient.newBuilder()
                 .connectTimeout(properties.getConnectTimeout())
                 .build();
@@ -26,6 +39,11 @@ public class AiClientConfig {
         return RestClient.builder()
                 .baseUrl(properties.getBaseUrl())
                 .requestFactory(requestFactory)
+                .requestInterceptor((request, body, execution) -> {
+                    authTokenProvider.getBearerToken()
+                            .ifPresent(token -> request.getHeaders().setBearerAuth(token));
+                    return execution.execute(request, body);
+                })
                 .build();
     }
 }
