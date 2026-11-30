@@ -231,6 +231,7 @@ class AiGenerationIntegrationTest {
 
         String requestBody = """
                 {
+                  "special_requests": "도쿄 야경 명소를 꼭 포함해 주세요",
                   "destination": "일본",
                   "conditions": {
                     "companion": "친구",
@@ -266,6 +267,7 @@ class AiGenerationIntegrationTest {
         assertThat(sent.conditions().companion()).isEqualTo("친구");
         assertThat(sent.conditions().tempo()).isEqualTo("적당히");
         assertThat(sent.options().maxSeparateBlocksPerDay()).isEqualTo(1);
+        assertThat(sent.specialRequests()).isEqualTo("도쿄 야경 명소를 꼭 포함해 주세요");
         assertThat(sent.participants()).hasSize(2);
         assertThat(sent.participants())
                 .anySatisfy(p -> {
@@ -345,5 +347,29 @@ class AiGenerationIntegrationTest {
                 .andExpect(jsonPath("$.data.status").value("FAILED"))
                 .andExpect(jsonPath("$.data.error_code").value("UNSUPPORTED_CITY"))
                 .andExpect(jsonPath("$.data.retryable").value(false));
+    }
+
+    @Test
+    @DisplayName("AI 서버 인증 토큰 발급 실패(AI_AUTH_ERROR) 시 FAILED 상태와 retryable=false로 저장한다")
+    void aiAuthErrorExposesRetryableFalse() throws Exception {
+        Trip trip = saveTokyoTrip();
+        when(aiServerClient.generateItinerary(any()))
+                .thenThrow(new AiServerException(0, "AI_AUTH_ERROR", false, "AI 서버 인증용 ID 토큰 발급에 실패했습니다."));
+
+        MvcResult postResult = mvc.perform(post("/api/v1/trips/{tripId}/generation-jobs", trip.getId())
+                        .header("Authorization", OWNER_AUTH))
+                .andExpect(status().isAccepted())
+                .andReturn();
+
+        UUID jobId = extractJobId(postResult);
+        waitForTerminalStatus(jobId);
+
+        mvc.perform(get("/api/v1/trips/{tripId}/generation-jobs/{jobId}", trip.getId(), jobId)
+                        .header("Authorization", OWNER_AUTH))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("FAILED"))
+                .andExpect(jsonPath("$.data.error_code").value("AI_AUTH_ERROR"))
+                .andExpect(jsonPath("$.data.retryable").value(false))
+                .andExpect(jsonPath("$.data.error_message").value("AI 서버 인증용 ID 토큰 발급에 실패했습니다."));
     }
 }

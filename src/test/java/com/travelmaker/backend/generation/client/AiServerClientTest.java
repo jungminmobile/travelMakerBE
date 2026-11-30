@@ -14,10 +14,14 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
@@ -37,6 +41,10 @@ class AiServerClientTest {
     }
 
     private AiItineraryRequest sampleRequest() {
+        return sampleRequest("현지 야시장 방문과 조용한 카페 위주로 구성해 주세요.");
+    }
+
+    private AiItineraryRequest sampleRequest(String specialRequests) {
         return new AiItineraryRequest(
                 "일본",
                 "도쿄",
@@ -55,7 +63,8 @@ class AiServerClientTest {
                         )
                 ),
                 new AiItineraryRequest.Conditions("친구", "대중교통", "50만원-100만원", "적당히"),
-                new AiItineraryRequest.Options(1)
+                new AiItineraryRequest.Options(1),
+                specialRequests
         );
     }
 
@@ -151,6 +160,7 @@ class AiServerClientTest {
                 .andExpect(jsonPath("$.participants[0].quizSelections.q_food[0]").value("ramen"))
                 .andExpect(jsonPath("$.conditions.tempo").value("적당히"))
                 .andExpect(jsonPath("$.options.maxSeparateBlocksPerDay").value(1))
+                .andExpect(jsonPath("$.specialRequests").value("현지 야시장 방문과 조용한 카페 위주로 구성해 주세요."))
                 .andRespond(withSuccess(responseJson, MediaType.APPLICATION_JSON));
 
         AiItineraryResponse result = aiServerClient.generateItinerary(sampleRequest());
@@ -235,6 +245,97 @@ class AiServerClientTest {
                 .andExpect(method(HttpMethod.GET))
                 .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
         assertThat(aiServerClient.isHealthy()).isFalse();
+        mockServer.verify();
+    }
+
+    @Test
+    @DisplayName("specialRequests가 null이면 요청 JSON에서 해당 키를 생략한다")
+    void omitsNullSpecialRequestsFromJson() {
+        String responseJson = """
+                {
+                  "destination": "일본",
+                  "city": "도쿄",
+                  "days": [
+                    {
+                      "day": 1,
+                      "date": "2026-11-03",
+                      "title": "도쿄 1일차",
+                      "schedule": []
+                    }
+                  ]
+                }
+                """;
+
+        mockServer.expect(requestTo("http://ai-server.test/itineraries"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(content().string(not(containsString("specialRequests"))))
+                .andRespond(withSuccess(responseJson, MediaType.APPLICATION_JSON));
+
+        AiItineraryResponse result = aiServerClient.generateItinerary(sampleRequest(null));
+        assertThat(result.city()).isEqualTo("도쿄");
+        mockServer.verify();
+    }
+
+    @Test
+    @DisplayName("인증 토큰 공급자가 연결된 RestClient는 POST /itineraries와 GET /health에 Bearer 토큰을 포함한다")
+    void sendsAuthorizationHeaderWhenTokenProviderPresent() {
+        AiAuthTokenProvider tokenProvider = () -> Optional.of("test-oidc-id-token");
+        RestClient.Builder authBuilder = RestClient.builder()
+                .baseUrl("http://ai-server.test")
+                .requestInterceptor((request, body, execution) -> {
+                    tokenProvider.getBearerToken().ifPresent(token -> request.getHeaders().setBearerAuth(token));
+                    return execution.execute(request, body);
+                });
+        MockRestServiceServer authMockServer = MockRestServiceServer.bindTo(authBuilder).build();
+        AiServerClient authenticatedClient = new AiServerClient(authBuilder.build(), JsonMapper.builder().build());
+
+        authMockServer.expect(requestTo("http://ai-server.test/health"))
+                .andExpect(method(HttpMethod.GET))
+                .andExpect(header("Authorization", "Bearer test-oidc-id-token"))
+                .andRespond(withSuccess("{\"status\":\"ok\"}", MediaType.APPLICATION_JSON));
+        assertThat(authenticatedClient.isHealthy()).isTrue();
+        authMockServer.verify();
+
+        authMockServer.reset();
+        String responseJson = """
+                {
+                  "destination": "일본",
+                  "city": "도쿄",
+                  "days": [
+                    {
+                      "day": 1,
+                      "date": "2026-11-03",
+                      "title": "도쿄 1일차",
+                      "schedule": []
+                    }
+                  ]
+                }
+                """;
+        authMockServer.expect(requestTo("http://ai-server.test/itineraries"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header("Authorization", "Bearer test-oidc-id-token"))
+                .andRespond(withSuccess(responseJson, MediaType.APPLICATION_JSON));
+        assertThat(authenticatedClient.generateItinerary(sampleRequest()).city()).isEqualTo("도쿄");
+        authMockServer.verify();
+    }
+
+    @Test
+    @DisplayName("Cloud Run 403 Forbidden HTML/텍스트 응답은 AI_HTTP_403과 retryable=false로 변환한다")
+    void translates403ForbiddenToNonRetryableError() {
+        mockServer.expect(requestTo("http://ai-server.test/itineraries"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withStatus(HttpStatus.FORBIDDEN)
+                        .contentType(MediaType.TEXT_HTML)
+                        .body("<html><body>Your client does not have permission to get URL /itineraries</body></html>"));
+
+        assertThatThrownBy(() -> aiServerClient.generateItinerary(sampleRequest()))
+                .isInstanceOf(AiServerException.class)
+                .satisfies(ex -> {
+                    AiServerException aiEx = (AiServerException) ex;
+                    assertThat(aiEx.getHttpStatus()).isEqualTo(403);
+                    assertThat(aiEx.getErrorCode()).isEqualTo("AI_HTTP_403");
+                    assertThat(aiEx.isRetryable()).isFalse();
+                });
         mockServer.verify();
     }
 }
