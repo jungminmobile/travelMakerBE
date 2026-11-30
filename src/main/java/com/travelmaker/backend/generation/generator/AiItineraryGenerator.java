@@ -65,7 +65,8 @@ public class AiItineraryGenerator implements ItineraryGenerator {
                 context.endDate().toString(),
                 participants,
                 conditions,
-                options
+                options,
+                blankToNull(context.specialRequests())
         );
     }
 
