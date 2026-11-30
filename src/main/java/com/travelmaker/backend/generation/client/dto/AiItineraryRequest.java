@@ -16,7 +16,8 @@ public record AiItineraryRequest(
         String endDate,
         List<Participant> participants,
         Conditions conditions,
-        Options options
+        Options options,
+        String specialRequests
 ) {
     /**
      * {@code quizSelections}는 숫자 인덱스로 변환하지 않고

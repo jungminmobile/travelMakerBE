@@ -14,8 +14,15 @@ import java.time.Duration;
 @ConfigurationProperties(prefix = "app.ai")
 public class AiServerProperties {
 
+    public enum AuthMode {
+        NONE,
+        GOOGLE_ID_TOKEN
+    }
+
     private String generator = "ai";
     private String baseUrl = "http://localhost:8000";
+    private AuthMode authMode = AuthMode.NONE;
+    private String idTokenAudience;
     private Duration connectTimeout = Duration.ofSeconds(5);
-    private Duration readTimeout = Duration.ofSeconds(90);
+    private Duration readTimeout = Duration.ofSeconds(180);
 }
