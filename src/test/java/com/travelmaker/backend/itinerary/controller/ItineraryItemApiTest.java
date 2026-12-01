@@ -222,6 +222,36 @@ class ItineraryItemApiTest {
     }
 
     @Test
+    @DisplayName("수정: 제목을 단독 또는 시간과 함께 수정할 수 있고 공백 제목은 400이다")
+    void updateTitleAndRejectBlankTitle() throws Exception {
+        Trip trip = saveTrip();
+        saveMember(trip);
+        ItineraryItem item = saveItem(saveDay(saveItinerary(trip, 1), 1), 1, "기존 장소");
+
+        patchItem(trip.getId(), item.getId(), "{\"title\":\"  변경된 장소  \"}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.updated").value(true));
+
+        ItineraryItem afterTitleOnly = reload(item);
+        assertThat(afterTitleOnly.getTitle()).isEqualTo("변경된 장소");
+        assertThat(afterTitleOnly.getStartTime()).isEqualTo(LocalTime.of(10, 30));
+
+        patchItem(trip.getId(), item.getId(),
+                "{\"title\":\"최종 장소\",\"start_time\":\"11:00\",\"end_time\":\"12:30\"}")
+                .andExpect(status().isOk());
+
+        ItineraryItem afterBoth = reload(item);
+        assertThat(afterBoth.getTitle()).isEqualTo("최종 장소");
+        assertThat(afterBoth.getStartTime()).isEqualTo(LocalTime.of(11, 0));
+        assertThat(afterBoth.getEndTime()).isEqualTo(LocalTime.of(12, 30));
+
+        patchItem(trip.getId(), item.getId(), "{\"title\":\"   \"}")
+                .andExpect(status().isBadRequest());
+
+        assertThat(reload(item).getTitle()).isEqualTo("최종 장소");
+    }
+
+    @Test
     @DisplayName("수정: 잘못된 값이면 400이고 DB는 바뀌지 않는다")
     void updateWithInvalidValuesIs400() throws Exception {
         Trip trip = saveTrip();
@@ -355,6 +385,32 @@ class ItineraryItemApiTest {
         assertThat(items.get(0).getPlace()).isNull();
         assertThat(items.get(0).getStartTime()).isNull();
         assertThat(items.get(0).getEstimatedCost()).isEqualTo(0L);
+    }
+
+    @Test
+    @DisplayName("추가: mode는 common/separate/alternate만 허용하며 대소문자를 정규화해 저장한다")
+    void addItemWithModeValidation() throws Exception {
+        Trip trip = saveTrip();
+        saveMember(trip);
+        Itinerary itinerary = saveItinerary(trip, 1);
+        ItineraryDay day = saveDay(itinerary, 1);
+
+        postItem(trip.getId(), itinerary.getId(), day.getId(),
+                "{\"title\":\"분리 활동\",\"display_order\":1,\"mode\":\"separate\"}")
+                .andExpect(status().isCreated());
+
+        postItem(trip.getId(), itinerary.getId(), day.getId(),
+                "{\"title\":\"공통 활동\",\"display_order\":2,\"mode\":\"COMMON\"}")
+                .andExpect(status().isCreated());
+
+        postItem(trip.getId(), itinerary.getId(), day.getId(),
+                "{\"title\":\"잘못된 모드\",\"display_order\":3,\"mode\":\"invalid\"}")
+                .andExpect(status().isBadRequest());
+
+        List<ItineraryItem> items = itineraryItemRepository.findAllByItineraryIdWithPlace(itinerary.getId());
+        assertThat(items).hasSize(2);
+        assertThat(items.get(0).getMode()).isEqualTo("separate");
+        assertThat(items.get(1).getMode()).isEqualTo("common");
     }
 
     @Test
