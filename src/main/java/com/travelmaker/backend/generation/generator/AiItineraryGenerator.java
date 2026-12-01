@@ -24,6 +24,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -41,6 +42,87 @@ public class AiItineraryGenerator implements ItineraryGenerator {
     private static final String DEFAULT_TRANSPORT = "대중교통";
     private static final String DEFAULT_TEMPO = "적당히";
     private static final String DEFAULT_BUDGET = "50만원-100만원";
+
+    private static final Map<String, String> LEGACY_QUESTION_KEY_MAP = Map.of(
+            "Q1", "Q_DESTINATION",
+            "Q2", "Q_PLACE",
+            "Q3", "Q_TIME",
+            "Q4", "Q_FOOD",
+            "Q5", "Q_EVENING",
+            "Q6", "Q_ACCOMMODATION",
+            "Q7", "Q_EXPERIENCE",
+            "Q8", "Q_FREE_TIME",
+            "Q9", "Q_RELAXATION"
+    );
+
+    private static final Map<String, Map<String, String>> LEGACY_OPTION_KEY_MAP = Map.of(
+            "Q_DESTINATION", Map.of(
+                    "산", "MOUNTAIN",
+                    "캠핑", "CAMPING",
+                    "바다", "SEA",
+                    "도심", "CITY"
+            ),
+            "Q_PLACE", Map.of(
+                    "랜드마크", "LANDMARK",
+                    "유적지", "HISTORIC_SITE",
+                    "자연경관", "SCENIC_VIEW",
+                    "풍경명소", "SCENIC_VIEW",
+                    "섬", "ISLAND"
+            ),
+            "Q_TIME", Map.of(
+                    "전시관람", "EXHIBITION",
+                    "트레킹·등산", "TREKKING",
+                    "촬영지 탐방", "SCENIC_TRAIN",
+                    "풍경열차탐방", "SCENIC_TRAIN",
+                    "야경", "NIGHT_VIEW"
+            ),
+            "Q_FOOD", Map.of(
+                    "로컬 음식", "LOCAL_FOOD",
+                    "로컬음식", "LOCAL_FOOD",
+                    "파인다이닝", "FINE_DINING",
+                    "카페 투어", "CAFE_TOUR",
+                    "시장 먹거리", "MARKET_FOOD",
+                    "시장먹거리", "MARKET_FOOD"
+            ),
+            "Q_EVENING", Map.of(
+                    "로컬 술집", "LOCAL_PUB",
+                    "전통주점", "LOCAL_PUB",
+                    "와인바", "WINE_BAR",
+                    "로컬 식당", "LOCAL_RESTAURANT",
+                    "로컬식당", "LOCAL_RESTAURANT",
+                    "야시장", "NIGHT_MARKET"
+            ),
+            "Q_ACCOMMODATION", Map.of(
+                    "캠핑장", "CAMPGROUND",
+                    "호텔·리조트", "HOTEL_RESORT",
+                    "게스트하우스", "GUESTHOUSE",
+                    "가성비 숙소", "CAPSULE_HOTEL",
+                    "캡슐호텔", "CAPSULE_HOTEL"
+            ),
+            "Q_EXPERIENCE", Map.of(
+                    "지역 축제", "LOCAL_FESTIVAL",
+                    "공예 만들기", "CRAFT_MAKING",
+                    "공예만들기", "CRAFT_MAKING",
+                    "익스트림 스포츠", "EXTREME_SPORTS",
+                    "익스트림스포츠", "EXTREME_SPORTS",
+                    "농촌 체험", "RURAL_EXPERIENCE",
+                    "농촌체험", "RURAL_EXPERIENCE"
+            ),
+            "Q_FREE_TIME", Map.of(
+                    "쇼핑", "SHOPPING",
+                    "공연 관람", "PERFORMANCE",
+                    "물놀이", "WATER_PLAY",
+                    "골목 산책", "ALLEY_WALK"
+            ),
+            "Q_RELAXATION", Map.of(
+                    "명상·리트릿", "MEDITATION_YOGA",
+                    "명상·요가", "MEDITATION_YOGA",
+                    "온천·스파", "HOT_SPRING_SPA",
+                    "동물 교감", "ANIMAL_INTERACTION",
+                    "놀이시설", "THEME_PARK",
+                    "테마파크", "THEME_PARK"
+            )
+    );
 
     private final AiServerClient aiServerClient;
 
@@ -108,8 +190,8 @@ public class AiItineraryGenerator implements ItineraryGenerator {
     }
 
     /**
-     * 스냅샷에서 백엔드 퀴즈 응답({@code question_key} -> {@code selected_option_keys})을
-     * 숫자 인덱스로 변환하지 않고 그대로 추출한다.
+     * 스냅샷에서 백엔드 퀴즈 응답({@code question_key} -> {@code selected_option_keys})을 추출하고,
+     * 구형 키(q1~q9·한글 라벨)가 저장된 경우 v1.0 영문 키 규격으로 호환 변환한다.
      */
     private Map<String, List<String>> resolveQuizSelections(Map<String, Object> snapshot) {
         Object rawQuizSelections = snapshot.get("quiz_selections");
@@ -127,15 +209,44 @@ public class AiItineraryGenerator implements ItineraryGenerator {
                 result.put(key, values);
             }
             if (!result.isEmpty()) {
-                return result;
+                return normalizeLegacyQuizSelections(result);
             }
         }
 
         Object rawProfileData = snapshot.get("profile_data");
         if (rawProfileData instanceof Map<?, ?> profileData) {
-            return extractFromAnswers(profileData.get("answers"));
+            return normalizeLegacyQuizSelections(extractFromAnswers(profileData.get("answers")));
         }
         return Map.of();
+    }
+
+    private Map<String, List<String>> normalizeLegacyQuizSelections(Map<String, List<String>> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, List<String>> normalized = new LinkedHashMap<>();
+        for (Map.Entry<String, List<String>> entry : raw.entrySet()) {
+            String rawKey = entry.getKey();
+            String canonicalKey = LEGACY_QUESTION_KEY_MAP.getOrDefault(
+                    rawKey.toUpperCase(Locale.ROOT),
+                    rawKey
+            );
+            Map<String, String> optionAliases = LEGACY_OPTION_KEY_MAP.get(canonicalKey);
+
+            Set<String> mappedValues = new LinkedHashSet<>();
+            List<String> existing = normalized.get(canonicalKey);
+            if (existing != null) {
+                mappedValues.addAll(existing);
+            }
+            for (String value : entry.getValue()) {
+                String mapped = (optionAliases != null)
+                        ? optionAliases.getOrDefault(value, value)
+                        : value;
+                mappedValues.add(mapped);
+            }
+            normalized.put(canonicalKey, List.copyOf(mappedValues));
+        }
+        return normalized;
     }
 
     private Map<String, List<String>> extractFromAnswers(Object rawAnswers) {

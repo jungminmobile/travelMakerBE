@@ -372,4 +372,60 @@ class AiGenerationIntegrationTest {
                 .andExpect(jsonPath("$.data.retryable").value(false))
                 .andExpect(jsonPath("$.data.error_message").value("AI 서버 인증용 ID 토큰 발급에 실패했습니다."));
     }
+
+    @Test
+    @DisplayName("구형 퀴즈 키(q1~q9·한글 선택지)가 저장돼 있어도 AI 서버 요청 시 v1.0 영문 키로 호환 변환한다")
+    void legacyKoreanQuizKeysAreNormalizedToV1Keys() throws Exception {
+        Trip trip = saveTokyoTrip();
+        savePreference(ownerUser, Map.of(
+                "q1", List.of("도심"),
+                "q2", List.of("섬"),
+                "q3", List.of("야경"),
+                "q4", List.of("시장 먹거리"),
+                "q5", List.of("야시장"),
+                "q6", List.of("가성비 숙소"),
+                "q7", List.of("농촌 체험"),
+                "q8", List.of("골목 산책"),
+                "q9", List.of("놀이시설")
+        ));
+
+        AiPlace sensoji = new AiPlace("sensoji", "센소지", 35.7148, 139.7967, "유적지");
+        AiItineraryResponse aiResponse = new AiItineraryResponse(
+                "일본",
+                "도쿄",
+                List.of(new AiDay(1, "2026-11-03", "도쿄 1일차", List.of(
+                        new AiScheduleItem("10:00", "11:30", "센소지 산책", "common", sensoji,
+                                "아사쿠사 대표 사찰", "공통 코스", null, null)
+                )))
+        );
+        when(aiServerClient.generateItinerary(any())).thenReturn(aiResponse);
+
+        MvcResult postResult = mvc.perform(post("/api/v1/trips/{tripId}/generation-jobs", trip.getId())
+                        .header("Authorization", OWNER_AUTH))
+                .andExpect(status().isAccepted())
+                .andReturn();
+
+        UUID jobId = extractJobId(postResult);
+        GenerationJob completedJob = waitForTerminalStatus(jobId);
+        assertThat(completedJob.getStatus()).isEqualTo(GenerationJobStatus.COMPLETED);
+
+        ArgumentCaptor<AiItineraryRequest> requestCaptor = ArgumentCaptor.forClass(AiItineraryRequest.class);
+        verify(aiServerClient).generateItinerary(requestCaptor.capture());
+
+        AiItineraryRequest sent = requestCaptor.getValue();
+        assertThat(sent.participants())
+                .anySatisfy(p -> {
+                    assertThat(p.id()).isEqualTo(ownerUser.getId().toString());
+                    assertThat(p.quizSelections())
+                            .containsEntry("Q_DESTINATION", List.of("CITY"))
+                            .containsEntry("Q_PLACE", List.of("ISLAND"))
+                            .containsEntry("Q_TIME", List.of("NIGHT_VIEW"))
+                            .containsEntry("Q_FOOD", List.of("MARKET_FOOD"))
+                            .containsEntry("Q_EVENING", List.of("NIGHT_MARKET"))
+                            .containsEntry("Q_ACCOMMODATION", List.of("CAPSULE_HOTEL"))
+                            .containsEntry("Q_EXPERIENCE", List.of("RURAL_EXPERIENCE"))
+                            .containsEntry("Q_FREE_TIME", List.of("ALLEY_WALK"))
+                            .containsEntry("Q_RELAXATION", List.of("THEME_PARK"));
+                });
+    }
 }
