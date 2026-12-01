@@ -16,6 +16,7 @@ public record CreateItineraryItemRequest(
         @JsonProperty("start_time") @JsonFormat(pattern = "HH:mm") LocalTime startTime,
         @JsonProperty("end_time") @JsonFormat(pattern = "HH:mm") LocalTime endTime,
         @JsonProperty("display_order") Integer displayOrder,
-        @JsonProperty("estimated_cost") Long estimatedCost
+        @JsonProperty("estimated_cost") Long estimatedCost,
+        String mode
 ) {
 }

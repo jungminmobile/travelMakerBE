@@ -20,7 +20,9 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalTime;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -30,6 +32,7 @@ import java.util.stream.Collectors;
 public class ItineraryService {
     private static final int MAX_TITLE_LENGTH = 100;
     private static final int MAX_ITEM_TITLE_LENGTH = 255;
+    private static final Set<String> ALLOWED_MODES = Set.of("common", "separate", "alternate");
 
     private final ItineraryRepository itineraryRepository;
     private final ItineraryDayRepository itineraryDayRepository;
@@ -136,8 +139,16 @@ public class ItineraryService {
         validateParticipant(tripId,userId);
 
         ItineraryItem target = findItem(itemId,tripId);
-        if(request.startTime() == null && request.endTime() == null && request.estimatedCost() == null){
-            throw badRequest("수정할 start_time, end_time 또는 estimated_cost를 보내 주세요.");
+        if(request.title() == null && request.startTime() == null && request.endTime() == null && request.estimatedCost() == null){
+            throw badRequest("수정할 title, start_time, end_time 또는 estimated_cost를 보내 주세요.");
+        }
+        String title = target.getTitle();
+        if (request.title() != null) {
+            String trimmedTitle = request.title().trim();
+            if (trimmedTitle.isBlank() || trimmedTitle.length() > MAX_ITEM_TITLE_LENGTH) {
+                throw badRequest("title은 비어 있을 수 없고 " + MAX_ITEM_TITLE_LENGTH + "자 이하여야 합니다.");
+            }
+            title = trimmedTitle;
         }
         if(request.estimatedCost() != null &&request.estimatedCost() < 0){
             throw badRequest("estimated_cost는 0 이상이어야 합니다.");
@@ -151,7 +162,7 @@ public class ItineraryService {
             throw badRequest("start_time은 end_time보다 늦을 수 없습니다.");
         }
 
-        target.update(startTime,endTime,target.getDisplayOrder(),estimatedCost);
+        target.update(title, startTime, endTime, target.getDisplayOrder(), estimatedCost);
 
         return UpdateItineraryItemResponse.from(target);
     }
@@ -182,6 +193,16 @@ public class ItineraryService {
                 && request.startTime().isAfter(request.endTime())) {
             throw badRequest("start_time은 end_time보다 늦을 수 없습니다.");
         }
+        String normalizedMode = null;
+        if (request.mode() != null) {
+            String trimmedMode = request.mode().trim().toLowerCase(Locale.ROOT);
+            if (!trimmedMode.isEmpty()) {
+                if (!ALLOWED_MODES.contains(trimmedMode)) {
+                    throw badRequest("mode는 common, separate, alternate 중 하나여야 합니다.");
+                }
+                normalizedMode = trimmedMode;
+            }
+        }
 
         Place place = null;
         if (request.placeId() != null) {
@@ -192,12 +213,13 @@ public class ItineraryService {
         ItineraryItem item = itineraryItemRepository.save(ItineraryItem.builder()
                 .itineraryDay(day)
                 .place(place)
-                .title(title)
+                .title(title.trim())
                 .description(request.description())
                 .startTime(request.startTime())
                 .endTime(request.endTime())
                 .displayOrder(request.displayOrder())
                 .estimatedCost(request.estimatedCost())
+                .mode(normalizedMode)
                 .build());
         return CreateItineraryItemResponse.from(item);
     }

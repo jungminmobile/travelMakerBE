@@ -84,6 +84,11 @@ public class ItineraryItem {
     }
 
     public void update(LocalTime startTime, LocalTime endTime, Integer displayOrder, Long estimatedCost){
+        update(this.title, startTime, endTime, displayOrder, estimatedCost);
+    }
+
+    public void update(String title, LocalTime startTime, LocalTime endTime, Integer displayOrder, Long estimatedCost){
+        this.title = Objects.requireNonNull(title,"Not allow null");
         this.startTime = startTime;
         this.endTime = endTime;
         this.displayOrder = Objects.requireNonNull(displayOrder,"Not allow null");
